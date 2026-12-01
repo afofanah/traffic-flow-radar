@@ -46,40 +46,6 @@ jobs:
           path: src
           persist-credentials: false
 
-      - name: Probe Queensland feeds (temporary)
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          python3 - <<'EOF'
-          import json, urllib.request, collections
-          def get(u):
-              try:
-                  r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "traffic-flow-radar research (Griffith University)"}), timeout=90); b = r.read(); print("\n==", u, r.status, len(b), r.headers.get("Last-Modified")); return b
-              except Exception as e: print("\n==", u, "ERR", e); return None
-          for name in ["events_v2.geojson", "events.geojson"]:
-              b = get("https://data.qldtraffic.qld.gov.au/" + name)
-              if not b: continue
-              fs = json.loads(b)["features"]; P = [f["properties"] for f in fs]
-              print(len(fs), "keys", sorted(P[0].keys()))
-              print("types", collections.Counter((p.get("event_type"), p.get("event_subtype")) for p in P).most_common(30))
-              print("status", collections.Counter(p.get("status") for p in P))
-              print("impact", collections.Counter((p.get("impact") or {}).get("impact_type") for p in P).most_common(10))
-              print("impact_sub", collections.Counter((p.get("impact") or {}).get("impact_subtype") for p in P).most_common(10))
-              print("priority", collections.Counter(p.get("event_priority") for p in P))
-              print("district", collections.Counter((p.get("road_summary") or {}).get("district") for p in P).most_common(15))
-              print("geom", collections.Counter(f["geometry"]["type"] for f in fs if f.get("geometry")))
-              lu = sorted(str(p.get("last_updated")) for p in P); print("last_updated range", lu[0], lu[-1])
-              br = [p for p in P if "Bruce" in str((p.get("road_summary") or {}).get("road_name"))]; print("bruce", len(br), collections.Counter(p.get("event_type") for p in br))
-              q = {k: v for k, v in P[0].items()}; print(json.dumps(q, default=str)[:2500])
-              fl = [p for p in P if p.get("event_type") == "Flooding"][:2]
-              for x in fl: print("FLOOD", json.dumps(x, default=str)[:1800])
-              cr = [p for p in P if p.get("event_type") in ("Crash", "Hazard")][:1]
-              for x in cr: print("CRASH", json.dumps(x, default=str)[:1800])
-          for name in ["webcameras_v2.geojson", "webcameras.geojson", "floodcameras.geojson"]:
-              b = get("https://data.qldtraffic.qld.gov.au/" + name)
-              if b: fs = json.loads(b)["features"]; print(len(fs), json.dumps(fs[0]["properties"], default=str)[:800])
-          EOF
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

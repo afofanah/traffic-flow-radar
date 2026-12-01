@@ -1,0 +1,27 @@
+# One-off: save real snapshots of the Queensland open-data feeds for offline testing (no source code here).
+name: Queensland feed samples
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Download snapshots (every 5 minutes for 30 minutes)
+        run: |
+          mkdir -p s
+          B=https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets
+          curl -sSf -A "traffic-flow-radar research" -o s/ref.json "$B/traffic-management-intersection-locations-reference/exports/json"
+          for f in events_v2.geojson webcameras.geojson floodcameras.geojson; do curl -sSf -o s/$f https://data.qldtraffic.qld.gov.au/$f; done
+          for i in 0 1 2 3 4 5 6; do
+            curl -sSf -A "traffic-flow-radar research" -o s/bcc_$i.json "$B/traffic-data-at-intersection/exports/json?select=dbid,recorded,ct,link_plan,married,ss,tsc,lane,ds1,mf1,rf1,ds2,mf2,rf2,ds3,mf3,rf3,ds4,mf4,rf4"
+            ls -la s/bcc_$i.json; [ $i -lt 6 ] && sleep 300
+          done
+          curl -sSf -o s/events_v2_end.geojson https://data.qldtraffic.qld.gov.au/events_v2.geojson
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qld-samples
+          path: s
+          retention-days: 3
