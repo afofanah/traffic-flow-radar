@@ -1,0 +1,124 @@
+# Traffic Flow Radar - public website.
+# This repository holds no source code. Each run fetches the private source repository with a read-only token,
+# runs the model up to now, and publishes the web pages (dashboards, flow regimes, feedback, about) to GitHub Pages.
+# Each run starts the next at the next 5-minute mark, so updates do not depend on GitHub's best-effort cron.
+#
+# Settings: secret SOURCE_REPO_TOKEN (fine-grained token, Contents: read-only, on the source repository);
+#           Settings -> Pages -> Source: GitHub Actions.
+# Optional variables: SOURCE_REPO (default afofanah/traffic-flow-radar-source), TRAFFIC_SOURCE (default replay),
+#           TRAFFIC_CITIES (default all four), TRAFFIC_CHAIN=off to pause the 5-minute chain.
+name: Live forecasts
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: live-forecasts
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    env:
+      SOURCE_REPO: ${{ vars.SOURCE_REPO || 'afofanah/traffic-flow-radar-source' }}
+      SOURCE: ${{ vars.TRAFFIC_SOURCE || 'replay' }}
+      CITIES: ${{ vars.TRAFFIC_CITIES || 'metr-la pems-bay shenzhen chengdu' }}
+    steps:
+      - name: Fetch the radar (private source repository)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          path: src
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: src/requirements-live.txt
+
+      - name: Install (CPU-only PyTorch)
+        run: |
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet -r src/requirements-live.txt
+
+      - name: Restore engine state (real feeds only)
+        if: env.SOURCE != 'replay'
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: engine-state-${{ github.run_id }}
+          restore-keys: engine-state-
+
+      - name: Run the model up to now
+        working-directory: src
+        run: python -m trafficradar tick $CITIES --source "$SOURCE" --state-dir ../state
+
+      - name: Save engine state (real feeds only)
+        if: env.SOURCE != 'replay'
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: engine-state-${{ github.run_id }}
+
+      - name: Package the web pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: src/docs
+
+      - name: Let the Pages bundle register
+        run: sleep 15
+
+      - name: Publish GitHub Pages
+        id: pages
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before retrying
+        if: steps.pages.outcome == 'failure'
+        run: sleep 30
+
+      - name: Publish GitHub Pages (retry 1)
+        id: pages2
+        if: steps.pages.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before retrying again
+        if: steps.pages2.outcome == 'failure'
+        run: sleep 60
+
+      - name: Publish GitHub Pages (retry 2)
+        id: pages3
+        if: steps.pages2.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Flag a failed Pages publish
+        if: steps.pages3.outcome == 'failure'
+        run: echo "::warning::GitHub Pages could not be published in this run; the next run will try again."
+
+      - name: Start the next run at the next 5-minute mark
+        if: always() && vars.TRAFFIC_CHAIN != 'off'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          now=$(date +%s); next=$(( (now / 300 + 1) * 300 )); wait=$(( next - now - 75 ))
+          if [ "$wait" -lt 0 ]; then wait=$(( wait + 300 )); fi
+          echo "next run requested in ${wait}s"; sleep "$wait"
+          gh workflow run live.yml --ref "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
