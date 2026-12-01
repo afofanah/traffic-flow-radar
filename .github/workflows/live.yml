@@ -1,6 +1,6 @@
 # Traffic Flow Radar - public website.
 # This repository holds no source code. Each run fetches the private source repository with a read-only token,
-# runs the model up to now, and publishes the web pages (dashboards, flow regimes, feedback, about) to GitHub Pages.
+# runs the model up to now, records Brisbane's signal feed and Queensland road events, and publishes the web pages (dashboards, flow regimes, feedback, about) to GitHub Pages.
 # Each run starts the next at the next 5-minute mark, so updates do not depend on GitHub's best-effort cron.
 #
 # Settings: secret SOURCE_REPO_TOKEN (fine-grained token, Contents: read-only, on the source repository);
@@ -17,7 +17,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write      # only to push recorded Brisbane readings (open data) to the "data" branch
   pages: write
   id-token: write
   actions: write
@@ -68,6 +68,60 @@ jobs:
       - name: Run the model up to now
         working-directory: src
         run: python -m trafficradar tick $CITIES --source "$SOURCE" --state-dir ../state
+
+      - name: Restore the Brisbane recorder
+        uses: actions/cache/restore@v4
+        with:
+          path: state/brisbane
+          key: bne-state-${{ github.run_id }}
+          restore-keys: bne-state-
+
+      - name: Record Brisbane signals and Queensland road events, forecast, advise
+        id: qld
+        continue-on-error: true
+        timeout-minutes: 6
+        working-directory: src
+        run: python -m trafficradar qld-tick --state-dir ../state/brisbane --archive ../state/brisbane/archive
+
+      - name: Save the Brisbane recorder
+        if: always() && hashFiles('state/brisbane/meta.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: state/brisbane
+          key: bne-state-${{ github.run_id }}
+
+      - name: Archive completed days to the data branch
+        id: archive
+        if: always() && hashFiles('state/brisbane/archive/*.npz') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$url" data >/dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch data "$url" databranch
+          else
+            mkdir databranch && cd databranch && git init --quiet -b data && git remote add origin "$url" && cd ..
+            printf '%s\n' "# Recorded Brisbane intersection readings" "" "Five-minute degree of saturation (%) and flow (vehicles/hour) per signal approach, one file per day (Brisbane time), recorded from Brisbane City Council's open data (Traffic Management - Intersection volume, CC BY 4.0) by Traffic Flow Radar. Arrays: ds, flow [288 x approaches, float16, NaN = no data], keys (controller|approach), slot0 (5-minute slot of the first row since 1970 UTC)." > databranch/README.md
+          fi
+          mkdir -p databranch/brisbane
+          cp state/brisbane/archive/*.npz databranch/brisbane/
+          cd databranch
+          git config user.name "traffic-flow-radar bot"; git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit --quiet -m "Brisbane readings: $(ls ../state/brisbane/archive | sed 's/brisbane_//;s/.npz//' | tr '\n' ' ')"
+          git push --quiet origin data
+          cd .. && rm -f state/brisbane/archive/*.npz
+          echo "archived and removed from the cache"
+
+      - name: Save the Brisbane recorder after archiving
+        if: always() && steps.archive.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: state/brisbane
+          key: bne-state-${{ github.run_id }}-a
 
       - name: Save engine state (real feeds only)
         if: env.SOURCE != 'replay'
