@@ -3,7 +3,7 @@ name: Queensland feed samples
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   samples:
     runs-on: ubuntu-latest
@@ -15,13 +15,13 @@ jobs:
           B=https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets
           curl -sSf -A "traffic-flow-radar research" -o s/ref.json "$B/traffic-management-intersection-locations-reference/exports/json"
           for f in events_v2.geojson webcameras.geojson floodcameras.geojson; do curl -sSf -o s/$f https://data.qldtraffic.qld.gov.au/$f; done
-          for i in 0 1 2 3 4 5 6; do
+          for i in 0 1 2; do
             curl -sSf -A "traffic-flow-radar research" -o s/bcc_$i.json "$B/traffic-data-at-intersection/exports/json?select=dbid,recorded,ct,link_plan,married,ss,tsc,lane,ds1,mf1,rf1,ds2,mf2,rf2,ds3,mf3,rf3,ds4,mf4,rf4"
-            ls -la s/bcc_$i.json; [ $i -lt 6 ] && sleep 300
+            ls -la s/bcc_$i.json; [ $i -lt 2 ] && sleep 300 || true
           done
           curl -sSf -o s/events_v2_end.geojson https://data.qldtraffic.qld.gov.au/events_v2.geojson
-      - uses: actions/upload-artifact@v4
-        with:
-          name: qld-samples
-          path: s
-          retention-days: 3
+      - name: Push to a temporary branch (deleted after download)
+        run: |
+          cd s && git init -q -b samples-tmp && git add -A
+          git -c user.name=bot -c user.email=actions@users.noreply.github.com commit -qm "Queensland feed samples (temporary)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" samples-tmp
