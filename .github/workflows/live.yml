@@ -51,35 +51,33 @@ jobs:
         timeout-minutes: 3
         run: |
           python3 - <<'EOF'
-          import json, urllib.request, collections, time, re
-          def get(u, show=300):
-              t=time.time()
+          import json, urllib.request, collections
+          def get(u):
               try:
-                  r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "traffic-flow-radar research (Griffith University)"}), timeout=90)
-                  b = r.read(); print("\n==", u, r.status, len(b), "bytes", f"{time.time()-t:.1f}s", r.headers.get("Content-Type"), dict((k,v) for k,v in r.headers.items() if 'limit' in k.lower() or 'retry' in k.lower())); return b
-              except urllib.error.HTTPError as e: print("\n==", u, "ERR", e.code, dict(e.headers.items()) if e.code==429 else "", e.read()[:300]); return None
+                  r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "traffic-flow-radar research (Griffith University)"}), timeout=90); b = r.read(); print("\n==", u, r.status, len(b), r.headers.get("Last-Modified")); return b
               except Exception as e: print("\n==", u, "ERR", e); return None
-          B = "https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets/"
-          b = get(B + "traffic-data-at-intersection/exports/json?select=recorded,ct,tsc,lane,ds1,mf1,ds2,mf2,ds3,mf3,ds4,mf4")
-          if b:
-              d = json.loads(b); print(len(d)); c = collections.Counter(x["recorded"] for x in d); print(sorted(c.items()))
-              k = collections.Counter((x["tsc"], x["lane"]) for x in d); print("approaches", len(k), "per-approach count dist", collections.Counter(k.values()))
-              print("ct", collections.Counter(x["ct"] for x in d).most_common(8)); print("ds", collections.Counter(x["ds1"] for x in d).most_common(8))
-              print("lanes per tsc", collections.Counter(len({l for (t,l) in k if t==tt}) for tt in {t for t,_ in k}).most_common(8))
-          b = get(B + "traffic-management-intersection-locations-reference/exports/json")
-          if b: d = json.loads(b); print(len(d)); print(collections.Counter(x["region"] for x in d).most_common(10)); print(json.dumps(json.loads(d[5]["arms"])[0])[:600])
-          for u in ["https://data.qldtraffic.qld.gov.au/", "https://data.qldtraffic.qld.gov.au/htmlreports/scrn-Metropolitan.html", "https://data.qldtraffic.qld.gov.au/events_v2.geojson", "https://data.qldtraffic.qld.gov.au/events.geojson", "https://qldtraffic.qld.gov.au/more/Developers-and-Data/index.html"]:
-              b = get(u)
-              if b: t = b.decode("utf8", "replace"); print(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " | ", t))[:1500]); print([h for h in re.findall(r'href="([^"]+)"', t)][:60])
-          for i in range(3):
-              b = get("https://api.qldtraffic.qld.gov.au/v1/events?apikey=3e83add325cbb69ac4d8e5bf433d770b")
-              if b:
-                  d = json.loads(b); fs = d.get("features", []); print("features", len(fs), list(d.keys()))
-                  print(collections.Counter((f["properties"].get("event_type"), f["properties"].get("event_subtype")) for f in fs).most_common(25))
-                  print(json.dumps(fs[0], default=str)[:3500]); fl = [f for f in fs if f["properties"].get("event_type") == "Flooding"][:1]
-                  if fl: print("FLOOD", json.dumps(fl[0], default=str)[:2500])
-                  break
-              time.sleep(20)
+          for name in ["events_v2.geojson", "events.geojson"]:
+              b = get("https://data.qldtraffic.qld.gov.au/" + name)
+              if not b: continue
+              fs = json.loads(b)["features"]; P = [f["properties"] for f in fs]
+              print(len(fs), "keys", sorted(P[0].keys()))
+              print("types", collections.Counter((p.get("event_type"), p.get("event_subtype")) for p in P).most_common(30))
+              print("status", collections.Counter(p.get("status") for p in P))
+              print("impact", collections.Counter((p.get("impact") or {}).get("impact_type") for p in P).most_common(10))
+              print("impact_sub", collections.Counter((p.get("impact") or {}).get("impact_subtype") for p in P).most_common(10))
+              print("priority", collections.Counter(p.get("event_priority") for p in P))
+              print("district", collections.Counter((p.get("road_summary") or {}).get("district") for p in P).most_common(15))
+              print("geom", collections.Counter(f["geometry"]["type"] for f in fs if f.get("geometry")))
+              lu = sorted(str(p.get("last_updated")) for p in P); print("last_updated range", lu[0], lu[-1])
+              br = [p for p in P if "Bruce" in str((p.get("road_summary") or {}).get("road_name"))]; print("bruce", len(br), collections.Counter(p.get("event_type") for p in br))
+              q = {k: v for k, v in P[0].items()}; print(json.dumps(q, default=str)[:2500])
+              fl = [p for p in P if p.get("event_type") == "Flooding"][:2]
+              for x in fl: print("FLOOD", json.dumps(x, default=str)[:1800])
+              cr = [p for p in P if p.get("event_type") in ("Crash", "Hazard")][:1]
+              for x in cr: print("CRASH", json.dumps(x, default=str)[:1800])
+          for name in ["webcameras_v2.geojson", "webcameras.geojson", "floodcameras.geojson"]:
+              b = get("https://data.qldtraffic.qld.gov.au/" + name)
+              if b: fs = json.loads(b)["features"]; print(len(fs), json.dumps(fs[0]["properties"], default=str)[:800])
           EOF
 
       - uses: actions/setup-python@v5
