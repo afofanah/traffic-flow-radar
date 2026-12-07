@@ -65,9 +65,28 @@ jobs:
           key: engine-state-${{ github.run_id }}
           restore-keys: engine-state-
 
+      - name: Today's date (for the camera-list cache)
+        id: day
+        run: echo "d=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the public camera lists (refreshed at most daily)
+        uses: actions/cache/restore@v4
+        with:
+          path: state/cctv
+          key: cctv-${{ steps.day.outputs.d }}
+          restore-keys: cctv-
+
       - name: Run the model up to now
         working-directory: src
         run: python -m trafficradar tick $CITIES --source "$SOURCE" --state-dir ../state
+
+      - name: Save the public camera lists
+        if: always() && hashFiles('state/cctv/*.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: state/cctv
+          key: cctv-${{ steps.day.outputs.d }}
 
       - name: Restore the Brisbane recorder
         uses: actions/cache/restore@v4
